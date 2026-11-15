@@ -3,6 +3,12 @@ import { ArrowUpRight, ChevronDown, Download, GitBranch, Github } from 'lucide-r
 import { loadRelease, platforms, releasesUrl, type ReleaseData } from '../data/bifrostRelease';
 import { detectPlatform } from '../data/bifrostPlatform';
 
+function PlatformIcon({ windows }: { windows: boolean }) {
+  return <svg className="bifrost-platform-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    {windows ? <><path d="m3 5 7-1v7H3Zm11-1.5L21 2v9h-7ZM3 14h7v7l-7-1Zm11 0h7v9l-7-1.5Z"/></> : <><path d="M12 7c-1.7 0-2.6-1-4.4-.7C4.5 6.8 3 9.4 3.5 12.7c.4 3 2.5 7.8 4.8 8.1 1.3.2 2.1-.8 3.7-.8s2.3 1 3.7.8c1.8-.3 3.4-3.1 4.3-5.1-2.9-1.3-3.6-5.1-.7-7.2-1-1.6-2.6-2.3-4.2-2.2-1.4 0-2.2.7-3.1.7Z"/><path d="M12 5c-.1-2 1.6-3.8 3.8-4-.1 2.1-1.6 3.9-3.8 4Z"/></>}
+  </svg>;
+}
+
 export function BifrostHeroRelease() {
   const [state, setState] = useState<{ release?: ReleaseData; loading: boolean }>({ loading: true });
   const [preferred, setPreferred] = useState<string>();
@@ -38,7 +44,7 @@ export function BifrostHeroRelease() {
         <summary className="button primary"><Download size={16} aria-hidden="true"/>Download<ChevronDown size={16} aria-hidden="true"/></summary>
         <div className="bifrost-download-options"><p>Choose your platform</p>{ordered.map(platform => {
           const href = state.release?.downloads[platform.id];
-          return <a key={platform.id} href={href ?? releasesUrl} target="_blank" rel="noopener noreferrer"><span>{platform.label}<small>{platform.architecture} · {href ? 'Download installer' : 'View on GitHub Releases'}</small></span>{preferred === platform.id && <span className="platform-match">Your platform</span>}</a>;
+          return <a key={platform.id} href={href ?? releasesUrl} target="_blank" rel="noopener noreferrer"><PlatformIcon windows={platform.id === 'windows'}/><span className="bifrost-platform-copy">{platform.label}<small><span>{platform.architecture} · {href ? 'Download installer' : 'View on GitHub Releases'}</span>{preferred === platform.id && <span className="platform-match">Your platform</span>}</small></span>{href ? <Download className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/> : <ArrowUpRight className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/>}</a>;
         })}{!state.loading && !state.release && <p>Release details are temporarily unavailable. Downloads are available on GitHub Releases.</p>}</div>
       </details>
       <a className="button secondary" href="https://github.com/GuerL/bifrost" target="_blank" rel="noopener noreferrer"><Github size={16}/>GitHub</a>
