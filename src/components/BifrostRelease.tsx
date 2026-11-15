@@ -3,9 +3,11 @@ import { ArrowUpRight, ChevronDown, Download, GitBranch, Github } from 'lucide-r
 import { loadRelease, platforms, releasesUrl, type ReleaseData } from '../data/bifrostRelease';
 import { detectPlatform } from '../data/bifrostPlatform';
 
+// Apple brand silhouette from Simple Icons (CC0); Windows uses its four-pane mark.
+// Lucide supplies the action icons; its Apple icon represents fruit, not the brand.
 function PlatformIcon({ windows }: { windows: boolean }) {
-  return <svg className="bifrost-platform-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-    {windows ? <><path d="m3 5 7-1v7H3Zm11-1.5L21 2v9h-7ZM3 14h7v7l-7-1Zm11 0h7v9l-7-1.5Z"/></> : <><path d="M12 7c-1.7 0-2.6-1-4.4-.7C4.5 6.8 3 9.4 3.5 12.7c.4 3 2.5 7.8 4.8 8.1 1.3.2 2.1-.8 3.7-.8s2.3 1 3.7.8c1.8-.3 3.4-3.1 4.3-5.1-2.9-1.3-3.6-5.1-.7-7.2-1-1.6-2.6-2.3-4.2-2.2-1.4 0-2.2.7-3.1.7Z"/><path d="M12 5c-.1-2 1.6-3.8 3.8-4-.1 2.1-1.6 3.9-3.8 4Z"/></>}
+  return <svg className="bifrost-platform-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+    <path d={windows ? 'M2 2h9v9H2Zm11 0h9v9h-9ZM2 13h9v9H2Zm11 0h9v9h-9Z' : 'M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701'}/>
   </svg>;
 }
 
@@ -23,7 +25,8 @@ export function BifrostHeroRelease() {
     document.addEventListener('pointerdown', close);
     return () => { active = false; document.removeEventListener('pointerdown', close); };
   }, []);
-  const ordered = [...platforms].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
+  const recommended = platforms.find(platform => platform.id === preferred && state.release?.downloads[platform.id])?.id;
+  const ordered = [...platforms].sort((a, b) => Number(b.id === recommended) - Number(a.id === recommended));
   return <>
     <div className="bifrost-release-meta"><span className="status"><i/>Available now</span><span className="bifrost-version" role="status">{state.release ? `Latest stable · ${state.release.version}` : state.loading ? 'Checking latest version…' : 'Latest version on GitHub'}</span><a href="https://github.com/GuerL/bifrost/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">AGPL-3.0 · Open source</a></div>
     <div className="actions bifrost-hero-actions">
@@ -44,7 +47,7 @@ export function BifrostHeroRelease() {
         <summary className="button primary"><Download size={16} aria-hidden="true"/>Download<ChevronDown size={16} aria-hidden="true"/></summary>
         <div className="bifrost-download-options"><p>Choose your platform</p>{ordered.map(platform => {
           const href = state.release?.downloads[platform.id];
-          return <a key={platform.id} href={href ?? releasesUrl} target="_blank" rel="noopener noreferrer"><PlatformIcon windows={platform.id === 'windows'}/><span className="bifrost-platform-copy">{platform.label}<small><span>{platform.architecture} · {href ? 'Download installer' : 'View on GitHub Releases'}</span>{preferred === platform.id && <span className="platform-match">Your platform</span>}</small></span>{href ? <Download className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/> : <ArrowUpRight className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/>}</a>;
+          return <a key={platform.id} href={href ?? releasesUrl} target="_blank" rel="noopener noreferrer"><PlatformIcon windows={platform.id === 'windows'}/><span className="bifrost-platform-copy">{platform.label}<small><span>{platform.architecture} · {href ? 'Download installer' : 'View on GitHub Releases'}</span>{recommended === platform.id && <span className="platform-match">Recommended</span>}</small></span>{href ? <Download className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/> : <ArrowUpRight className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/>}</a>;
         })}{!state.loading && !state.release && <p>Release details are temporarily unavailable. Downloads are available on GitHub Releases.</p>}</div>
       </details>
       <a className="button secondary" href="https://github.com/GuerL/bifrost" target="_blank" rel="noopener noreferrer"><Github size={16}/>GitHub</a>

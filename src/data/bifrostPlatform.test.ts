@@ -9,6 +9,7 @@ test('prioritizes only explicit supported OS and architecture hints', async () =
 test('leaves ambiguous Macs, mobile devices, missing or blocked hints neutral', async () => {
   assert.equal(await detectPlatform({ userAgent: 'Macintosh; Intel Mac OS X' }), undefined);
   assert.equal(await detectPlatform({}), undefined);
+  assert.equal(await detectPlatform({ userAgentData: { mobile: true, getHighEntropyValues: async () => ({ platform: 'Windows', architecture: 'x86', bitness: '64' }) } }), undefined);
   assert.equal(await detectPlatform({ userAgentData: { getHighEntropyValues: async () => ({ platform: 'Windows', architecture: 'x86' }) } }), undefined);
   assert.equal(await detectPlatform({ userAgentData: { getHighEntropyValues: async () => { throw new Error('blocked'); } } }), undefined);
 });

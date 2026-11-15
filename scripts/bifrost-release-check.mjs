@@ -16,7 +16,8 @@ try {
   await page.goto(`${base}/projects/bifrost/`);
   await page.getByRole('status').filter({ hasText: 'Latest stable · browser-fixture' }).waitFor();
   await page.locator('.platform-match').waitFor({ state: 'attached' });
-  assert.match(await page.locator('.bifrost-download-options a').first().textContent(), /Windows/);
+  assert.match(await page.locator('.bifrost-download-options a').first().textContent(), /Windows[\s\S]*Recommended/);
+  assert.equal(await page.locator('.platform-match').count(), 1);
   const toggle = page.locator('.bifrost-download-menu summary');
   await toggle.focus();
   await page.keyboard.press('Enter');
@@ -50,6 +51,13 @@ try {
     await page.screenshot({ path: `/tmp/bifrost-release-${width}.png`, fullPage: false });
     await page.keyboard.press('Escape');
   }
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', {
+    configurable: true, value: { getHighEntropyValues: async () => ({ platform: 'macOS', bitness: '64' }) },
+  }));
+  await page.reload();
+  await page.getByRole('status').filter({ hasText: 'Latest stable · browser-fixture' }).waitFor();
+  assert.equal(await page.locator('.platform-match').count(), 0);
+  assert.equal(await page.locator('.bifrost-download-options a').count(), 3);
   await page.evaluate(() => localStorage.clear());
   await page.unrouteAll();
   await page.route('https://api.github.com/repos/GuerL/bifrost/releases/latest', route => route.fulfill({ status: 403, json: { message: 'Rate limited' } }));
@@ -58,5 +66,6 @@ try {
   await page.locator('.bifrost-download-menu summary').click();
   await page.getByText('Release details are temporarily unavailable.', { exact: false }).waitFor();
   assert.deepEqual(await page.locator('.bifrost-download-options a').evaluateAll(links => links.map(link => link.href)), Array(3).fill('https://github.com/GuerL/bifrost/releases/latest'));
+  assert.equal(await page.locator('.platform-match').count(), 0);
   console.log('Bifrost release checks passed: installers, cache, API failure fallback, pipeline, gallery and responsive layout.');
 } finally { await browser.close(); }
