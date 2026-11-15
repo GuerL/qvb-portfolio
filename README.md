@@ -33,7 +33,7 @@ Edit `src/data/portfolio.ts`. Each project has `id`, `slug`, `name`, `tagline`, 
 Edit `src/data/projectLinks.ts` to configure destinations for every project. Empty live/download URLs show visible disabled Play Now / Download buttons with a configuration message. Only valid HTTPS URLs without embedded credentials become clickable; missing GitHub/Website URLs remain omitted. Verify destinations before adding them. Only configure `githubUrl` if the repository is public. Public URLs belong in `src/data/projectLinks.ts`; no environment variables are necessary for them.
 
 - Scopa Online / WhateverPeaks: `liveUrl` renders **Play Now** prominently on cards and detail pages.
-- Bifrost: `downloadUrl` renders **Download**; optional public repository and product website render **GitHub** and **Website**. Add `release: { version: 'ACTUAL_VERSION', platforms: ['ACTUAL_RELEASE_PLATFORM'] }` only from actual release information.
+- Bifrost: `downloadUrl` renders **Download**; the detail page retrieves the latest stable release from GitHub’s public API and matches macOS ARM64/x64 DMGs and Windows x64 EXE installers (MSI fallback). Metadata is cached in browser storage for 15 minutes; unavailable metadata or missing installers link to official GitHub Releases. No API token or fixed version is used. The pipeline showcase follows `.github/workflows/auto-tag.yml`, `version-check.yml`, and `release.yml` in `GuerL/bifrost`. Run `node scripts/bifrost-release-check.mjs` against preview to check downloads, caching, failures, and responsive layout.
 - FamilyList: shows status; no launch/download controls unless a real URL is configured.
 - EchoCue: details and an optional public repository link; no inferred download.
 

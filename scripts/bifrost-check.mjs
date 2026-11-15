@@ -23,7 +23,7 @@ try {
   assert.equal(await page.locator('.project-bifrost .project-image img').getAttribute('src'), '/images/projects/bifrost/cover.webp');
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    assert.equal((await page.goto(`${base}/projects/bifrost`)).status(), 200);
+    assert.equal((await page.goto(`${base}/projects/bifrost/`)).status(), 200);
     const hero = page.locator('.project-image-hero img');
     assert.equal(await hero.getAttribute('src'), '/images/projects/bifrost/cover.webp');
     assert.equal(await hero.getAttribute('fetchpriority'), 'high');
