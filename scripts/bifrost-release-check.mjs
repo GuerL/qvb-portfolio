@@ -51,13 +51,20 @@ try {
     await page.screenshot({ path: `/tmp/bifrost-release-${width}.png`, fullPage: false });
     await page.keyboard.press('Escape');
   }
-  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgentData', {
-    configurable: true, value: { getHighEntropyValues: async () => ({ platform: 'macOS', bitness: '64' }) },
-  }));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgentData', {
+      configurable: true, value: { getHighEntropyValues: async () => ({ platform: 'macOS', bitness: '64' }) },
+    });
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      return type.startsWith('webgl') ? null : getContext.call(this, type, ...args);
+    };
+  });
   await page.reload();
   await page.getByRole('status').filter({ hasText: 'Latest stable · browser-fixture' }).waitFor();
   assert.equal(await page.locator('.platform-match').count(), 0);
   assert.equal(await page.locator('.bifrost-download-options a').count(), 3);
+  assert.match(await page.locator('.bifrost-download-options a').first().textContent(), /Apple Silicon[\s\S]*For M-series Macs/);
   await page.evaluate(() => localStorage.clear());
   await page.unrouteAll();
   await page.route('https://api.github.com/repos/GuerL/bifrost/releases/latest', route => route.fulfill({ status: 403, json: { message: 'Rate limited' } }));
@@ -67,5 +74,46 @@ try {
   await page.getByText('Release details are temporarily unavailable.', { exact: false }).waitFor();
   assert.deepEqual(await page.locator('.bifrost-download-options a').evaluateAll(links => links.map(link => link.href)), Array(3).fill('https://github.com/GuerL/bifrost/releases/latest'));
   assert.equal(await page.locator('.platform-match').count(), 0);
+  // Browser/renderer fixtures exercise UI behavior without requiring each OS.
+  const macUA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+  const scenarios = [
+    { name: 'Firefox Apple Silicon', ua: `${macUA} Firefox/145.0`, renderer: 'Apple M1', expected: 'Apple Silicon' },
+    { name: 'Safari Apple Silicon', ua: `${macUA} Version/18.0 Safari/605.1.15`, renderer: 'Apple M3 Pro', expected: 'Apple Silicon' },
+    { name: 'Chrome Apple Silicon', ua: `${macUA} Chrome/130.0`, hints: { platform: 'macOS', architecture: 'arm', bitness: '64' }, expected: 'Apple Silicon' },
+    { name: 'Intel Mac', ua: macUA, renderer: 'Intel Iris OpenGL Engine', expected: 'macOS Intel' },
+    { name: 'Windows x64', ua: 'Windows NT 10.0', hints: { platform: 'Windows', architecture: 'x86', bitness: '64' }, expected: 'Windows' },
+    { name: 'Unknown Mac', ua: macUA, renderer: 'Apple GPU', unknownMac: true },
+    { name: 'Unsupported Linux', ua: 'X11; Linux x86_64', renderer: 'Intel Iris' },
+  ];
+  for (const scenario of scenarios) {
+    const context = await browser.newContext();
+    await context.addInitScript(({ ua, hints, renderer }) => {
+      Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+      Object.defineProperty(navigator, 'platform', { value: '', configurable: true });
+      Object.defineProperty(navigator, 'userAgentData', { value: hints ? { getHighEntropyValues: async () => hints } : undefined, configurable: true });
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+        if (!type.startsWith('webgl')) return original.call(this, type, ...args);
+        return renderer ? {
+          RENDERER: 123, getParameter: () => renderer,
+          getExtension: name => name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL: 123 } : null,
+        } : null;
+      };
+    }, scenario);
+    const fixturePage = await context.newPage();
+    await fixturePage.route('https://api.github.com/repos/GuerL/bifrost/releases/latest', route => route.fulfill({ json: { tag_name: 'browser-fixture', draft: false, prerelease: false, assets: ['Bifrost_arm64.dmg', 'Bifrost_x64.dmg', 'Bifrost_x64-setup.exe'].map(asset) } }));
+    await fixturePage.goto(`${base}/projects/bifrost/`);
+    await fixturePage.getByRole('status').filter({ hasText: 'Latest stable · browser-fixture' }).waitFor();
+    if (scenario.expected) {
+      await fixturePage.locator('.platform-match').waitFor({ state: 'attached' });
+      assert.equal(await fixturePage.locator('.platform-match').count(), 1, scenario.name);
+      assert.ok((await fixturePage.locator('.bifrost-download-options a').first().textContent()).includes(scenario.expected), scenario.name);
+    } else {
+      assert.equal(await fixturePage.locator('.platform-match').count(), 0, scenario.name);
+      assert.equal((await fixturePage.locator('.bifrost-download-options').textContent()).includes('For M-series Macs'), !!scenario.unknownMac, scenario.name);
+    }
+    assert.equal(await fixturePage.locator('.bifrost-download-options a').count(), 3, scenario.name);
+    await context.close();
+  }
   console.log('Bifrost release checks passed: installers, cache, API failure fallback, pipeline, gallery and responsive layout.');
 } finally { await browser.close(); }

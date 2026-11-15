@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronDown, Download, GitBranch, Github } from 'lucide-react';
 import { loadRelease, platforms, releasesUrl, type ReleaseData } from '../data/bifrostRelease';
-import { detectPlatform } from '../data/bifrostPlatform';
+import { detectPlatform, type DetectedPlatform } from '../data/bifrostPlatform';
 
 // Apple brand silhouette from Simple Icons (CC0); Windows uses its four-pane mark.
 // Lucide supplies the action icons; its Apple icon represents fruit, not the brand.
@@ -13,7 +13,7 @@ function PlatformIcon({ windows }: { windows: boolean }) {
 
 export function BifrostHeroRelease() {
   const [state, setState] = useState<{ release?: ReleaseData; loading: boolean }>({ loading: true });
-  const [preferred, setPreferred] = useState<string>();
+  const [preferred, setPreferred] = useState<DetectedPlatform>();
   const dropdown = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     let active = true;
@@ -47,7 +47,7 @@ export function BifrostHeroRelease() {
         <summary className="button primary"><Download size={16} aria-hidden="true"/>Download<ChevronDown size={16} aria-hidden="true"/></summary>
         <div className="bifrost-download-options"><p>Choose your platform</p>{ordered.map(platform => {
           const href = state.release?.downloads[platform.id];
-          return <a key={platform.id} href={href ?? releasesUrl} target="_blank" rel="noopener noreferrer"><PlatformIcon windows={platform.id === 'windows'}/><span className="bifrost-platform-copy">{platform.label}<small><span>{platform.architecture} · {href ? 'Download installer' : 'View on GitHub Releases'}</span>{recommended === platform.id && <span className="platform-match">Recommended</span>}</small></span>{href ? <Download className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/> : <ArrowUpRight className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/>}</a>;
+          return <a key={platform.id} href={href ?? releasesUrl} target="_blank" rel="noopener noreferrer"><PlatformIcon windows={platform.id === 'windows'}/><span className="bifrost-platform-copy">{platform.label}<small><span>{platform.architecture}{preferred === 'mac-unknown' && platform.id === 'mac-arm' ? ' · For M-series Macs' : ''} · {href ? 'Download installer' : 'View on GitHub Releases'}</span>{recommended === platform.id && <span className="platform-match">Recommended</span>}</small></span>{href ? <Download className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/> : <ArrowUpRight className="bifrost-row-action" size={14} strokeWidth={1.6} aria-hidden="true"/>}</a>;
         })}{!state.loading && !state.release && <p>Release details are temporarily unavailable. Downloads are available on GitHub Releases.</p>}</div>
       </details>
       <a className="button secondary" href="https://github.com/GuerL/bifrost" target="_blank" rel="noopener noreferrer"><Github size={16}/>GitHub</a>
