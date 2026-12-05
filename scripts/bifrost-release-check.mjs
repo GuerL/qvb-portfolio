@@ -44,7 +44,13 @@ try {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    assert.equal(await page.locator('.bifrost-pipeline-stages li').count(), 4);
+    assert.deepEqual(await page.locator('.bifrost-pipeline-stages h3').allTextContents(), [
+      'Version validation',
+      'Automated tagging',
+      'Build & package',
+      'Sign & notarize',
+      'Publish & distribute',
+    ]);
     assert.equal(await page.locator('.screenshot-gallery img').count(), 5);
     await page.locator('.bifrost-download-menu summary').click();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

@@ -56,11 +56,23 @@ export function BifrostHeroRelease() {
   </>;
 }
 const stages = [
-  ['Validate & tag', 'Version checks and automated tags on main.'],
-  ['Build & package', 'Tauri builds for macOS ARM64, macOS x64 and Windows x64.'],
-  ['Sign & notarize', 'macOS code signing and Apple notarization configured in the release workflow.'],
-  ['Publish release', 'Installers, generated release notes and updater metadata on GitHub Releases.'],
+  ['Version validation', 'Automated pull request checks ensure version consistency before merging.'],
+  ['Automated tagging', 'Eligible version changes merged into main create a Git tag and dispatch the release workflow.'],
+  ['Build & package', 'Native Tauri builds for macOS ARM64, macOS x64 and Windows x64.'],
+  ['Sign & notarize', 'macOS code signing and Apple notarization.'],
+  ['Publish & distribute', 'GitHub Releases, updater metadata and platform-aware portfolio downloads.'],
 ];
 export function BifrostPipeline() {
-  return <section className="bifrost-pipeline" aria-labelledby="pipeline-title"><div className="eyebrow"><GitBranch size={16}/> GITHUB ACTIONS</div><h2 id="pipeline-title">From commit to release</h2><p>Automated release engineering carries a validated version through platform builds, packaging and publication. Eligible version changes on main create a tag and dispatch the release workflow.</p><ol className="bifrost-pipeline-stages">{stages.map(([title, description], index) => <li key={title}><span className="pipeline-number" aria-hidden="true">0{index + 1}</span><div><h3>{title}</h3><p>{description}</p></div></li>)}</ol><a className="button secondary" href="https://github.com/GuerL/bifrost/actions" target="_blank" rel="noopener noreferrer">View GitHub Actions <ArrowUpRight size={16}/></a></section>;
+  return <section className="bifrost-pipeline" aria-labelledby="pipeline-title">
+    <div className="eyebrow"><GitBranch size={16}/> GITHUB ACTIONS</div>
+    <h2 id="pipeline-title">From pull request to release</h2>
+    <p>A fully automated CI/CD pipeline, from pull request validation to cross-platform distribution.</p>
+    <ol className="bifrost-pipeline-stages">
+      {stages.map(([title, description], index) => <li key={title}>
+        <span className="pipeline-number" aria-hidden="true">0{index + 1}</span>
+        <div><h3>{title}</h3><p>{description}</p></div>
+      </li>)}
+    </ol>
+    <a className="button secondary" href="https://github.com/GuerL/bifrost/actions" target="_blank" rel="noopener noreferrer">View GitHub Actions <ArrowUpRight size={16}/></a>
+  </section>;
 }
