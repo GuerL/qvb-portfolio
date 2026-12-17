@@ -1,16 +1,22 @@
 name: Portfolio checks
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
   validate:
+    concurrency:
+      group: portfolio-validate-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
@@ -29,7 +35,7 @@ jobs:
           load: true
           tags: qvb-portfolio:test
           cache-from: type=gha,scope=portfolio-amd64
-          cache-to: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && 'type=gha,scope=portfolio-amd64,mode=max,ignore-error=true' || '' }}
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=portfolio-amd64,mode=max,ignore-error=true' || '' }}
       - name: Container smoke test
         run: |
           docker run -d --name portfolio-ci --read-only --tmpfs /tmp:rw,size=32m --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:18080:8080 qvb-portfolio:test
@@ -46,3 +52,11 @@ jobs:
           PORTFOLIO_PREVIEW_URL=http://127.0.0.1:18080 node scripts/cache-check.mjs
           PORTFOLIO_PREVIEW_URL=http://127.0.0.1:18080 node scripts/deployment-check.mjs
           PORTFOLIO_PREVIEW_URL=http://127.0.0.1:18080 node scripts/bifrost-platform-check.mjs
+
+  publish:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-release.yml

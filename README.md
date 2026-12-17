@@ -92,42 +92,18 @@ The Dockerfile builds with Node 24, `npm ci`, and `VITE_SITE_URL=https://qvb.dev
 by default. The SEO canonical origin is fixed in `src/data/seo.ts`. See [SEO.md](SEO.md)
 and [deployment caching](deploy/CACHING.md) for site and cache verification.
 
-## Publishing a Docker release
+## Continuous deployment from main
 
-1. Merge the changes into `main` and wait for **Portfolio checks** to succeed
-   on the exact commit you intend to release.
-2. Publish a GitHub Release for that commit with a stable `vMAJOR.MINOR.PATCH`
-   tag. For the first release, run the following from an updated checkout using
-   an authenticated GitHub CLI session with release creation access.
+Every merge or direct push to `main` runs **Portfolio checks**. Once
+`validate` passes, CI calls the reusable Docker workflow for that exact commit.
+No GitHub Release or version tag is required. Pull requests targeting `main`
+run validation only. Standalone feature branch pushes skip CI.
 
-   ```sh
-   git fetch origin main
-   release_commit=$(git rev-parse origin/main)
-   gh run list --repo GuerL/qvb-portfolio --workflow ci.yml --branch main --event push --commit "$release_commit"
-   # Continue after the matching Portfolio checks run succeeds.
-   gh release create v1.0.0 --repo GuerL/qvb-portfolio --target "$release_commit" --generate-notes
-   ```
-
-3. Wait for **Publish Docker image** to succeed in GitHub Actions. A draft,
-   prerelease, or non-stable tag is ineligible. A tag push alone does not publish
-   an image. If a release was created by automation with `GITHUB_TOKEN`, or if
-   publication ran before CI passed, dispatch publishing from `main` after CI is
-   green.
-
-   ```sh
-   gh workflow run docker-release.yml --repo GuerL/qvb-portfolio --ref main -f tag=v1.0.0
-   ```
-
-The workflow reuses the successful default-branch CI run and its cached Docker
-layers. One `linux/amd64` build publishes
-`ghcr.io/guerl/qvb-portfolio:v1.0.0` and
-`ghcr.io/guerl/qvb-portfolio:sha-<full-commit-sha>`. After publishing those tags,
-the workflow promotes the same digest to `stable` if its version is at least as
-high as the current stable version. Publication runs are serialized so an
-older release can be published for rollback without moving `stable` backward.
-Use the digest from the workflow summary or the GitHub package page to pin
-an exact image. Use a new version for each new release commit and keep the
-digests needed for rollbacks in GHCR.
+The publisher reuses the validation build cache for `linux/amd64` and pushes
+`ghcr.io/guerl/qvb-portfolio:sha-<full-commit-sha>`. Retries reuse the existing
+digest. Publication is serialized, and only the current head of `main` can
+promote its published digest to `stable`. The workflow summary records the
+digest for rollback. Updating the running host is a separate step described below.
 
 Publishing uses the repository's `GITHUB_TOKEN` and leaves package visibility
 under GitHub's package settings. New GHCR packages start private. If a package
@@ -169,11 +145,11 @@ docker compose -f compose.yaml -f compose.production.yaml ps portfolio
 curl -fsS http://127.0.0.1:8085/healthz
 ```
 
-To roll back, set `PORTFOLIO_IMAGE` to a previous release tag or to its full
+To roll back, set `PORTFOLIO_IMAGE` to a previous commit tag or to its full
 immutable digest and run the same pull, up, and health commands.
 
 ```sh
-export PORTFOLIO_IMAGE=ghcr.io/guerl/qvb-portfolio:v1.0.0
+export PORTFOLIO_IMAGE=ghcr.io/guerl/qvb-portfolio:sha-${ROLLBACK_SHA:?Set ROLLBACK_SHA to the full commit SHA}
 # For an exact rollback, use ghcr.io/guerl/qvb-portfolio@sha256:<full-digest>.
 docker compose -f compose.yaml -f compose.production.yaml pull portfolio &&
   docker compose -f compose.yaml -f compose.production.yaml up -d --no-build --pull never --wait portfolio
@@ -217,4 +193,4 @@ The previous action selector omitted missing URLs, and the component returned nu
 
 No project application, release or repository URLs were found in source, environment examples or documentation. The Git remote points to the portfolio repository, which is not a destination for the other projects. Populate `projectLinks.scopa.liveUrl`, `projectLinks.whateverpeaks.liveUrl`, `projectLinks.bifrost.downloadUrl`, and any project's `githubUrl`; Bifrost's `websiteUrl` is optional.
 
-Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Publish a new Docker release and deploy it for qvb.dev to receive the changes.
+Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Merge into `main` and deploy the resulting `stable` image for qvb.dev to receive the changes.
