@@ -1,0 +1,146 @@
+name: Publish Docker image
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable GitHub Release tag (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: qvb-portfolio-ghcr
+  queue: max
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      revision: ${{ steps.release.outputs.revision }}
+    steps:
+      - name: Verify the release and its CI run
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || ${#TAG} -gt 128 ]]; then
+            echo "::error::Use a stable release tag in vMAJOR.MINOR.PATCH format."
+            exit 1
+          fi
+
+          repo="repos/$GITHUB_REPOSITORY"
+          if ! gh api "$repo/releases/tags/$TAG" |
+            jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .prerelease == false and .published_at != null' >/dev/null; then
+            echo "::error::The tag must have a published stable GitHub Release."
+            exit 1
+          fi
+          revision=$(gh api "$repo/commits/tags/$TAG" --jq .sha)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == release && "$revision" != "$GITHUB_SHA" ]]; then
+            echo "::error::The release tag no longer points to the commit in the release event."
+            exit 1
+          fi
+
+          run=$(gh api --method GET "$repo/actions/workflows/ci.yml/runs" \
+            -f event=push -f branch="$DEFAULT_BRANCH" -f head_sha="$revision" -F per_page=1 \
+            --jq '.workflow_runs[0].conclusion')
+          if [[ "$run" != success ]]; then
+            echo "::error::The exact release commit needs a successful Portfolio checks push run on $DEFAULT_BRANCH. Once CI passes, rerun publishing."
+            exit 1
+          fi
+
+          printf 'tag=%s\nrevision=%s\n' "$TAG" "$revision" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/guerl/qvb-portfolio
+      TAG: ${{ needs.verify.outputs.tag }}
+      REVISION: ${{ needs.verify.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: metadata
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index,manifest
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ env.TAG }},priority=1000
+            type=raw,value=sha-${{ env.REVISION }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.REVISION }}
+            org.opencontainers.image.version=${{ env.TAG }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: mode=min
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          annotations: ${{ steps.metadata.outputs.annotations }}
+          cache-from: type=gha,scope=portfolio-amd64
+
+      - name: Promote the published digest to stable
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'Image for `%s` (`sha-%s`): `%s@%s`\n' \
+            "$TAG" "$REVISION" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+          # The workflow holds the concurrency lock across the read and tag update.
+          if manifest=$(docker buildx imagetools inspect --raw "$IMAGE:stable" 2>&1); then
+            if ! current=$(jq -er '.annotations["org.opencontainers.image.version"]' <<< "$manifest") ||
+              [[ ! "$current" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::The current stable image has no valid OCI release version."
+              exit 1
+            fi
+            if [[ "$current" != "$TAG" && "$(printf '%s\n' "$current" "$TAG" | sort -V | tail -n 1)" == "$current" ]]; then
+              printf 'Kept `stable` at `%s`.\n' "$current" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          elif [[ "$manifest" != *"$IMAGE:stable: not found" && "$manifest" != *"manifest unknown"* ]]; then
+            printf '%s\n' "$manifest" >&2
+            exit 1
+          fi
+
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:stable" "$IMAGE@$DIGEST"
+          echo 'Promoted this digest to `stable`.' >> "$GITHUB_STEP_SUMMARY"

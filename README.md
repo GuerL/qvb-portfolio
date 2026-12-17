@@ -76,29 +76,115 @@ The gallery uses lazy-loaded local images and a native modal dialog. Click a thu
 
 Vite copies `public/` into `dist/`; Docker copies all of `dist/` into Nginx. Rebuild after adding assets. Nginx serves WebP, AVIF, PNG and JPEG directly with real missing-file 404 responses.
 
-## Production and existing deployment
+## Docker development
 
-See [deployment caching](deploy/CACHING.md) for HTTP policies, safe open-tab updates,
-Cloudflare dashboard settings, and production cache verification commands.
-
-The current `compose.yaml` has service `portfolio`, fixed container name `qvb-portfolio`, network alias `qvb-portfolio`, and host mapping **8085 → 8080**. These existing settings are preserved to avoid breaking your deployed origin. It joins external **apps-network**, uses a read-only runtime, bounded logs, `unless-stopped`, an unprivileged Nginx image and `/healthz`.
-
-The SEO canonical origin is fixed to `https://qvb.dev` in `src/data/seo.ts`, including preview builds. The existing `VITE_SITE_URL` build argument is retained for infrastructure compatibility; it does not override SEO URLs. See [SEO.md](SEO.md) for the audit, rendering approach, validation and deployment checks.
-
-On the existing deployment host:
+For a local container build, use the base Compose file. The external
+`apps-network` must exist. On a development machine, create it with
+`docker network create apps-network` if it is missing.
 
 ```sh
-# If .env does not already exist, copy .env.example and review it.
 docker compose config --quiet
-docker compose build portfolio
-docker compose up -d portfolio
-docker compose ps
-docker compose exec portfolio wget -qO- http://127.0.0.1:8080/healthz
+docker compose up -d --build portfolio
+curl -fsS http://127.0.0.1:8085/healthz
 ```
 
-Do not overwrite an existing `.env`, recreate the network, or stop other services. The fixed container name means this Compose file should only manage the existing intended deployment, not a second instance alongside it. For a second instance, explicitly choose unique names/aliases and a different host mapping or no published port.
+The Dockerfile builds with Node 24, `npm ci`, and `VITE_SITE_URL=https://qvb.dev`
+by default. The SEO canonical origin is fixed in `src/data/seo.ts`. See [SEO.md](SEO.md)
+and [deployment caching](deploy/CACHING.md) for site and cache verification.
 
-Keep the existing Cloudflare Tunnel route unchanged if already working. When its cloudflared container shares apps-network, the internal origin can be **http://qvb-portfolio:8080** for public hostname **qvb.dev**. A tunnel running on the host may currently use the preserved host port 8085. Do not alter its topology as part of this UI update. Preserve all other tunnel routes and never publish Proxmox, Portainer, databases or management services.
+## Publishing a Docker release
+
+1. Merge the changes into `main` and wait for **Portfolio checks** to succeed
+   on the exact commit you intend to release.
+2. Publish a GitHub Release for that commit with a stable `vMAJOR.MINOR.PATCH`
+   tag. For the first release, run the following from an updated checkout using
+   an authenticated GitHub CLI session with release creation access.
+
+   ```sh
+   git fetch origin main
+   release_commit=$(git rev-parse origin/main)
+   gh run list --repo GuerL/qvb-portfolio --workflow ci.yml --branch main --event push --commit "$release_commit"
+   # Continue after the matching Portfolio checks run succeeds.
+   gh release create v1.0.0 --repo GuerL/qvb-portfolio --target "$release_commit" --generate-notes
+   ```
+
+3. Wait for **Publish Docker image** to succeed in GitHub Actions. A draft,
+   prerelease, or non-stable tag is ineligible. A tag push alone does not publish
+   an image. If a release was created by automation with `GITHUB_TOKEN`, or if
+   publication ran before CI passed, dispatch publishing from `main` after CI is
+   green.
+
+   ```sh
+   gh workflow run docker-release.yml --repo GuerL/qvb-portfolio --ref main -f tag=v1.0.0
+   ```
+
+The workflow reuses the successful default-branch CI run and its cached Docker
+layers. One `linux/amd64` build publishes
+`ghcr.io/guerl/qvb-portfolio:v1.0.0` and
+`ghcr.io/guerl/qvb-portfolio:sha-<full-commit-sha>`. After publishing those tags,
+the workflow promotes the same digest to `stable` if its version is at least as
+high as the current stable version. Publication runs are serialized so an
+older release can be published for rollback without moving `stable` backward.
+Use the digest from the workflow summary or the GitHub package page to pin
+an exact image. Use a new version for each new release commit and keep the
+digests needed for rollbacks in GHCR.
+
+Publishing uses the repository's `GITHUB_TOKEN` and leaves package visibility
+under GitHub's package settings. New GHCR packages start private. If a package
+already exists, grant this repository write access under **Manage Actions
+access** in the package settings when necessary.
+[GitHub token event behavior](https://docs.github.com/en/actions/concepts/security/github_token)
+and [GHCR package access](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+
+## Production deployment
+
+On the Ubuntu Docker host, update the existing deployment checkout so it
+contains both Compose files. Use the Docker Compose plugin with support for
+`!reset`. Keep the existing `.env` and external
+`apps-network`. The override retains project and container name
+`qvb-portfolio`, service `portfolio`, network alias, port `8085:8080`, runtime
+hardening, and logging limits. The published image supplies the Nginx
+`/healthz` healthcheck. The existing tunnel can continue using
+`http://qvb-portfolio:8080` on the shared network or port 8085 on the host.
+
+For a private image, grant a dedicated GitHub account read access to the
+package, directly or through repository inheritance. Create a classic personal
+access token for that account with only `read:packages`. Log in as the same
+Ubuntu user that runs Docker Compose. Paste the token at the hidden prompt,
+and use Docker's credential store where configured. Public images can be
+pulled anonymously.
+
+```sh
+docker login ghcr.io -u YOUR_GITHUB_PULL_ACCOUNT
+```
+
+To deploy the first published image, leave `PORTFOLIO_IMAGE` unset in the
+shell and `.env` to use `stable`.
+
+```sh
+docker compose -f compose.yaml -f compose.production.yaml config --quiet
+docker compose -f compose.yaml -f compose.production.yaml pull portfolio &&
+  docker compose -f compose.yaml -f compose.production.yaml up -d --no-build --pull never --wait portfolio
+docker compose -f compose.yaml -f compose.production.yaml ps portfolio
+curl -fsS http://127.0.0.1:8085/healthz
+```
+
+To roll back, set `PORTFOLIO_IMAGE` to a previous release tag or to its full
+immutable digest and run the same pull, up, and health commands.
+
+```sh
+export PORTFOLIO_IMAGE=ghcr.io/guerl/qvb-portfolio:v1.0.0
+# For an exact rollback, use ghcr.io/guerl/qvb-portfolio@sha256:<full-digest>.
+docker compose -f compose.yaml -f compose.production.yaml pull portfolio &&
+  docker compose -f compose.yaml -f compose.production.yaml up -d --no-build --pull never --wait portfolio
+curl -fsS http://127.0.0.1:8085/healthz
+```
+
+Keep the override in the deployment environment for as long as the rollback
+should remain pinned. Remove it from both the shell and `.env` to follow
+`stable` again. The future centralized `qvb-deploy` service can monitor the
+stable digest and apply the same pull, Compose update, and health verification
+on the production host. GitHub Actions handles image publication.
 
 After deploying media, verify actual direct URLs, for example:
 
@@ -131,4 +217,4 @@ The previous action selector omitted missing URLs, and the component returned nu
 
 No project application, release or repository URLs were found in source, environment examples or documentation. The Git remote points to the portfolio repository, which is not a destination for the other projects. Populate `projectLinks.scopa.liveUrl`, `projectLinks.whateverpeaks.liveUrl`, `projectLinks.bifrost.downloadUrl`, and any project's `githubUrl`; Bifrost's `websiteUrl` is optional.
 
-Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Rebuild/redeploy the portfolio service for qvb.dev to receive the changes.
+Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Publish a new Docker release and deploy it for qvb.dev to receive the changes.
