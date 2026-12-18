@@ -103,64 +103,26 @@ The publisher reuses the validation build cache for `linux/amd64` and pushes
 `ghcr.io/guerl/qvb-portfolio:sha-<full-commit-sha>`. Retries reuse the existing
 digest. Publication is serialized, and only the current head of `main` can
 promote its published digest to `stable`. The workflow summary records the
-digest for rollback. Updating the running host is a separate step described below.
+digest for rollback. Publishing uses the native `GITHUB_TOKEN` with package
+write access only during publication.
 
-Publishing uses the repository's `GITHUB_TOKEN` and leaves package visibility
-under GitHub's package settings. New GHCR packages start private. If a package
-already exists, grant this repository write access under **Manage Actions
-access** in the package settings when necessary.
-[GitHub token event behavior](https://docs.github.com/en/actions/concepts/security/github_token)
-and [GHCR package access](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+Once promoted, the dedicated deploy job joins Tailscale using GitHub OIDC,
+waits for TCP 22, rechecks `main`, and sends the **published digest** over
+host-key-verified OpenSSH to `qvb-deploy@100.83.154.36` (apps-server).
+The forced command runs Compose as `guerl`, waits for container health and
+checks `http://127.0.0.1:8085/healthz`. A failed rollout attempts to restore
+the previous image and fails CI even when recovery succeeds. Publication
+and deployment each have a separate serialized queue. There is no polling.
+The `stable` tag records publication and may differ from the running image
+after rollback.
 
-## Production deployment
-
-On the Ubuntu Docker host, update the existing deployment checkout so it
-contains both Compose files. Use the Docker Compose plugin with support for
-`!reset`. Keep the existing `.env` and external
-`apps-network`. The override retains project and container name
-`qvb-portfolio`, service `portfolio`, network alias, port `8085:8080`, runtime
-hardening, and logging limits. The published image supplies the Nginx
-`/healthz` healthcheck. The existing tunnel can continue using
-`http://qvb-portfolio:8080` on the shared network or port 8085 on the host.
-
-For a private image, grant a dedicated GitHub account read access to the
-package, directly or through repository inheritance. Create a classic personal
-access token for that account with only `read:packages`. Log in as the same
-Ubuntu user that runs Docker Compose. Paste the token at the hidden prompt,
-and use Docker's credential store where configured. Public images can be
-pulled anonymously.
-
-```sh
-docker login ghcr.io -u YOUR_GITHUB_PULL_ACCOUNT
-```
-
-To deploy the first published image, leave `PORTFOLIO_IMAGE` unset in the
-shell and `.env` to use `stable`.
-
-```sh
-docker compose -f compose.yaml -f compose.production.yaml config --quiet
-docker compose -f compose.yaml -f compose.production.yaml pull portfolio &&
-  docker compose -f compose.yaml -f compose.production.yaml up -d --no-build --pull never --wait portfolio
-docker compose -f compose.yaml -f compose.production.yaml ps portfolio
-curl -fsS http://127.0.0.1:8085/healthz
-```
-
-To roll back, set `PORTFOLIO_IMAGE` to a previous commit tag or to its full
-immutable digest and run the same pull, up, and health commands.
-
-```sh
-export PORTFOLIO_IMAGE=ghcr.io/guerl/qvb-portfolio:sha-${ROLLBACK_SHA:?Set ROLLBACK_SHA to the full commit SHA}
-# For an exact rollback, use ghcr.io/guerl/qvb-portfolio@sha256:<full-digest>.
-docker compose -f compose.yaml -f compose.production.yaml pull portfolio &&
-  docker compose -f compose.yaml -f compose.production.yaml up -d --no-build --pull never --wait portfolio
-curl -fsS http://127.0.0.1:8085/healthz
-```
-
-Keep the override in the deployment environment for as long as the rollback
-should remain pinned. Remove it from both the shell and `.env` to follow
-`stable` again. The future centralized `qvb-deploy` service can monitor the
-stable digest and apply the same pull, Compose update, and health verification
-on the production host. GitHub Actions handles image publication.
+**Before merging the first deployment PR**, follow the
+[apps-server installation and rollback guide](deploy/DEPLOYMENT.md).
+It covers SSH keys, verified host identity, all four repository secrets,
+private GHCR access, migration from the local build and manual recovery.
+The server keeps its existing Compose files, `.env`, network and tunnel.
+Changes to the deployment script or Compose configuration require a separate
+administrator installation.
 
 After deploying media, verify actual direct URLs, for example:
 
@@ -193,4 +155,4 @@ The previous action selector omitted missing URLs, and the component returned nu
 
 No project application, release or repository URLs were found in source, environment examples or documentation. The Git remote points to the portfolio repository, which is not a destination for the other projects. Populate `projectLinks.scopa.liveUrl`, `projectLinks.whateverpeaks.liveUrl`, `projectLinks.bifrost.downloadUrl`, and any project's `githubUrl`; Bifrost's `websiteUrl` is optional.
 
-Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Merge into `main` and deploy the resulting `stable` image for qvb.dev to receive the changes.
+Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Merge into `main` and verify the deployment summary for qvb.dev.

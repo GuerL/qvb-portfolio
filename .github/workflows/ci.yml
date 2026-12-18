@@ -60,3 +60,76 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/docker-release.yml
+
+  deploy:
+    needs: publish
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.publish.outputs.promoted == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: qvb-portfolio-apps-server
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DIGEST: ${{ needs.publish.outputs.digest }}
+      HOST: 100.83.154.36
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:github-deploy
+
+      - name: Wait for OpenSSH on apps-server
+        run: |
+          for attempt in {1..30}; do
+            if nc -zw 2 "$HOST" 22; then exit 0; fi
+            sleep 2
+          done
+          echo "::error::Timed out reaching apps-server on TCP 22"
+          exit 1
+
+      - name: Deploy the current main digest and wait for health verification
+        id: remote
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
+          printf '%s\n' "$PRIVATE_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/hosts"
+          unset PRIVATE_KEY KNOWN_HOSTS
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "result=Skipped because main advanced to $head" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$DIGEST" | ssh -F /dev/null -T -p 22 -i "$dir/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$dir/hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            "qvb-deploy@$HOST"
+          echo "result=Deployment and local health check passed" >> "$GITHUB_OUTPUT"
+
+      - name: Summarize deployment
+        if: always()
+        env:
+          RESULT: ${{ steps.remote.outputs.result || 'Deployment unconfirmed. Check job logs for connection and rollback status.' }}
+        run: |
+          {
+            echo "### apps-server · [qvb.dev](https://qvb.dev)"
+            echo "Commit: $GITHUB_SHA"
+            echo
+            echo "Requested image: ghcr.io/guerl/qvb-portfolio@$DIGEST"
+            echo
+            echo "$RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"

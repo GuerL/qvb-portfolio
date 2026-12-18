@@ -1,6 +1,13 @@
 name: Publish Docker image
 on:
   workflow_call:
+    outputs:
+      digest:
+        description: Published image digest
+        value: ${{ jobs.publish.outputs.digest }}
+      promoted:
+        description: Whether this digest was promoted to stable
+        value: ${{ jobs.publish.outputs.promoted }}
 
 permissions: {}
 
@@ -10,6 +17,9 @@ jobs:
     concurrency:
       group: qvb-portfolio-ghcr
       queue: max
+    outputs:
+      digest: ${{ steps.promote.outputs.digest }}
+      promoted: ${{ steps.promote.outputs.promoted }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -63,12 +73,14 @@ jobs:
           cache-from: type=gha,scope=portfolio-amd64
 
       - name: Promote the published digest only while this commit heads main
+        id: promote
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
         run: |
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "Published $IMAGE:sha-$GITHUB_SHA at $DIGEST" >> "$GITHUB_STEP_SUMMARY"
           head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]]; then
@@ -76,4 +88,5 @@ jobs:
             exit 0
           fi
           docker buildx imagetools create --prefer-index=false --tag "$IMAGE:stable" "$IMAGE@$DIGEST"
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
           echo 'Promoted this digest to `stable`.' >> "$GITHUB_STEP_SUMMARY"

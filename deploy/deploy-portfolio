@@ -1,0 +1,82 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+umask 077
+cd /docker/qvb-portfolio
+compose=(docker compose -f compose.yaml -f compose.production.yaml)
+previous=qvb-portfolio-local:previous
+container=qvb-portfolio
+
+# The forced SSH command has no arguments. Only a local operator can request rollback.
+case "$#:${1-}" in
+  0:)
+    IFS= read -r -t 10 -n 72 digest || exit 2
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Invalid digest" >&2; exit 2; }
+    target="ghcr.io/guerl/qvb-portfolio@$digest"
+    ;;
+  1:--rollback) target=$previous ;;
+  *) exit 2 ;;
+esac
+exec </dev/null
+exec 9>/var/lib/qvb-portfolio/deploy.lock
+flock -n 9 || { echo "Deployment already running" >&2; exit 1; }
+
+export PORTFOLIO_IMAGE="$target"
+"${compose[@]}" config --quiet
+if [[ "$target" != "$previous" ]]; then
+  timeout -k 15s 300s docker pull --platform linux/amd64 "$target"
+fi
+wanted=$(docker image inspect --format '{{.Id}}' "$target")
+# Inspect the actual container, including locally built or untagged images.
+current=$(docker container ls -a --filter "name=^/$container$" --format '{{.ID}}')
+old=
+if [[ -n "$current" ]]; then
+  old=$(docker container inspect --format '{{.Image}}' "$container")
+fi
+
+healthy() {
+  local status
+  status=$(curl --silent --show-error --max-time 10 --output /dev/null \
+    --write-out '%{http_code}' http://127.0.0.1:8085/healthz) || return 1
+  [[ "$status" == 200 ]]
+}
+
+activate() {
+  export PORTFOLIO_IMAGE="$1"
+  timeout -k 15s 180s "${compose[@]}" up -d --no-build --pull never --no-deps \
+    --wait --wait-timeout 120 portfolio || return 1
+  healthy
+}
+
+if [[ "$old" == "$wanted" ]] &&
+  [[ "$(docker container inspect --format '{{.Config.Image}} {{.State.Health.Status}}' "$container")" == "$target healthy" ]] &&
+  healthy; then
+  echo "Already healthy at $target"
+  exit 0
+fi
+
+# Save the actual image ID before Compose can replace the container. Never
+# overwrite the recovery tag on retries of the same image or manual rollback.
+if [[ -n "$old" && "$old" != "$wanted" && "$target" != "$previous" ]]; then
+  docker image tag "$old" "$previous"
+elif [[ -n "$old" && "$old" != "$wanted" ]]; then
+  docker image tag "$old" qvb-portfolio-local:before-rollback
+fi
+
+recover() {
+  trap - EXIT
+  trap '' HUP INT TERM
+  if [[ -z "$old" ]]; then
+    echo "Deployment failed. No previous container to restore." >&2
+  elif docker image tag "$old" qvb-portfolio-local:recovery && activate qvb-portfolio-local:recovery; then
+    echo "Deployment failed. Restored $old and verified health." >&2
+  else
+    echo "Deployment and rollback failed. Inspect $container immediately." >&2
+  fi
+  exit 1
+}
+trap recover EXIT
+trap 'exit 1' HUP INT TERM
+activate "$target"
+trap - EXIT HUP INT TERM
+echo "Healthy: $target ($wanted)"
