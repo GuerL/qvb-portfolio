@@ -76,29 +76,53 @@ The gallery uses lazy-loaded local images and a native modal dialog. Click a thu
 
 Vite copies `public/` into `dist/`; Docker copies all of `dist/` into Nginx. Rebuild after adding assets. Nginx serves WebP, AVIF, PNG and JPEG directly with real missing-file 404 responses.
 
-## Production and existing deployment
+## Docker development
 
-See [deployment caching](deploy/CACHING.md) for HTTP policies, safe open-tab updates,
-Cloudflare dashboard settings, and production cache verification commands.
-
-The current `compose.yaml` has service `portfolio`, fixed container name `qvb-portfolio`, network alias `qvb-portfolio`, and host mapping **8085 → 8080**. These existing settings are preserved to avoid breaking your deployed origin. It joins external **apps-network**, uses a read-only runtime, bounded logs, `unless-stopped`, an unprivileged Nginx image and `/healthz`.
-
-The SEO canonical origin is fixed to `https://qvb.dev` in `src/data/seo.ts`, including preview builds. The existing `VITE_SITE_URL` build argument is retained for infrastructure compatibility; it does not override SEO URLs. See [SEO.md](SEO.md) for the audit, rendering approach, validation and deployment checks.
-
-On the existing deployment host:
+For a local container build, use the base Compose file. The external
+`apps-network` must exist. On a development machine, create it with
+`docker network create apps-network` if it is missing.
 
 ```sh
-# If .env does not already exist, copy .env.example and review it.
 docker compose config --quiet
-docker compose build portfolio
-docker compose up -d portfolio
-docker compose ps
-docker compose exec portfolio wget -qO- http://127.0.0.1:8080/healthz
+docker compose up -d --build portfolio
+curl -fsS http://127.0.0.1:8085/healthz
 ```
 
-Do not overwrite an existing `.env`, recreate the network, or stop other services. The fixed container name means this Compose file should only manage the existing intended deployment, not a second instance alongside it. For a second instance, explicitly choose unique names/aliases and a different host mapping or no published port.
+The Dockerfile builds with Node 24, `npm ci`, and `VITE_SITE_URL=https://qvb.dev`
+by default. The SEO canonical origin is fixed in `src/data/seo.ts`. See [SEO.md](SEO.md)
+and [deployment caching](deploy/CACHING.md) for site and cache verification.
 
-Keep the existing Cloudflare Tunnel route unchanged if already working. When its cloudflared container shares apps-network, the internal origin can be **http://qvb-portfolio:8080** for public hostname **qvb.dev**. A tunnel running on the host may currently use the preserved host port 8085. Do not alter its topology as part of this UI update. Preserve all other tunnel routes and never publish Proxmox, Portainer, databases or management services.
+## Continuous deployment from main
+
+Every merge or direct push to `main` runs **Portfolio checks**. Once
+`validate` passes, CI calls the reusable Docker workflow for that exact commit.
+No GitHub Release or version tag is required. Pull requests targeting `main`
+run validation only. Standalone feature branch pushes skip CI.
+
+The publisher reuses the validation build cache for `linux/amd64` and pushes
+`ghcr.io/guerl/qvb-portfolio:sha-<full-commit-sha>`. Retries reuse the existing
+digest. Publication is serialized, and only the current head of `main` can
+promote its published digest to `stable`. The workflow summary records the
+digest for rollback. Publishing uses the native `GITHUB_TOKEN` with package
+write access only during publication.
+
+Once promoted, the dedicated deploy job joins Tailscale using GitHub OIDC,
+waits for TCP 22, rechecks `main`, and sends the **published digest** over
+host-key-verified OpenSSH to `qvb-deploy@100.83.154.36` (apps-server).
+The forced command runs Compose as `guerl`, waits for container health and
+checks `http://127.0.0.1:8085/healthz`. A failed rollout attempts to restore
+the previous image and fails CI even when recovery succeeds. Publication
+and deployment each have a separate serialized queue. There is no polling.
+The `stable` tag records publication and may differ from the running image
+after rollback.
+
+**Before merging the first deployment PR**, follow the
+[apps-server installation and rollback guide](deploy/DEPLOYMENT.md).
+It covers SSH keys, verified host identity, all four repository secrets,
+private GHCR access, migration from the local build and manual recovery.
+The server keeps its existing Compose files, `.env`, network and tunnel.
+Changes to the deployment script or Compose configuration require a separate
+administrator installation.
 
 After deploying media, verify actual direct URLs, for example:
 
@@ -131,4 +155,4 @@ The previous action selector omitted missing URLs, and the component returned nu
 
 No project application, release or repository URLs were found in source, environment examples or documentation. The Git remote points to the portfolio repository, which is not a destination for the other projects. Populate `projectLinks.scopa.liveUrl`, `projectLinks.whateverpeaks.liveUrl`, `projectLinks.bifrost.downloadUrl`, and any project's `githubUrl`; Bifrost's `websiteUrl` is optional.
 
-Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Rebuild/redeploy the portfolio service for qvb.dev to receive the changes.
+Run `npm run dev` and open http://127.0.0.1:5173/#projects to see the buttons immediately. Run `node scripts/action-check.mjs` against a dev or preview server to validate unconfigured actions; `node scripts/project-check.mjs` against the dev server tests enabled actions and gallery states with browser-only fixtures. Merge into `main` and verify the deployment summary for qvb.dev.

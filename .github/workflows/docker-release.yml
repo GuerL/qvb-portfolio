@@ -1,0 +1,92 @@
+name: Publish Docker image
+on:
+  workflow_call:
+    outputs:
+      digest:
+        description: Published image digest
+        value: ${{ jobs.publish.outputs.digest }}
+      promoted:
+        description: Whether this digest was promoted to stable
+        value: ${{ jobs.publish.outputs.promoted }}
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: qvb-portfolio-ghcr
+      queue: max
+    outputs:
+      digest: ${{ steps.promote.outputs.digest }}
+      promoted: ${{ steps.promote.outputs.promoted }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/guerl/qvb-portfolio
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Reuse the published digest on retries
+        id: existing
+        shell: bash
+        run: |
+          ref="$IMAGE:sha-$GITHUB_SHA"
+          manifest="$RUNNER_TEMP/portfolio-manifest"
+          if error=$(docker buildx imagetools inspect --raw "$ref" 2>&1 > "$manifest"); then
+            echo "digest=sha256:$(sha256sum "$manifest" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          elif [[ "$error" != *"$ref: not found"* && "$error" != *"manifest unknown"* ]]; then
+            echo "$error" >&2
+            exit 1
+          fi
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        if: steps.existing.outputs.digest == ''
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: mode=min
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          annotations: |
+            index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            index:org.opencontainers.image.revision=${{ github.sha }}
+            manifest:org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=portfolio-amd64
+
+      - name: Promote the published digest only while this commit heads main
+        id: promote
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.existing.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Published $IMAGE:sha-$GITHUB_SHA at $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipped stable because main is now at $head." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:stable" "$IMAGE@$DIGEST"
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
+          echo 'Promoted this digest to `stable`.' >> "$GITHUB_STEP_SUMMARY"

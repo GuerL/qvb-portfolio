@@ -1,6 +1,7 @@
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { releaseApi } from '../src/data/bifrostRelease.ts';
 import { indexableRoutes, metadata, metaEntries } from '../src/data/seo.ts';
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL || (process.env.CI ? undefined : 'chrome'), headless: true });
 try {
@@ -35,6 +36,8 @@ try {
   const base = process.env.PORTFOLIO_PREVIEW_URL || 'http://127.0.0.1:4173';
   const live = await browser.newPage();
   live.setDefaultTimeout(10000);
+  // Keep the initial release UI during SEO checks. The platform check covers API responses.
+  await live.route(releaseApi, () => {});
   const errors = [];
   live.on('pageerror', error => errors.push(error.message));
   live.on('console', message => { if (message.type() === 'error' && !message.text().includes('the server responded with a status of 404')) errors.push(message.text()); });
@@ -67,7 +70,14 @@ try {
     for (const path of ['/', '/projects/bifrost']) {
       await staticPage.goto(`${base}${path}`);
       await live.goto(`${base}${path}`);
-      assert.deepEqual(await live.screenshot({ fullPage: true }), await staticPage.screenshot({ fullPage: true }), `Hydration changed appearance: ${path} at ${width}`);
+      // JavaScript-disabled pages load lazy images eagerly. Match that before capturing full pages.
+      await Promise.all([live, staticPage].map(page => page.locator('img').evaluateAll(async images => {
+        for (const image of images) image.loading = 'eager';
+        await Promise.all(images.map(image => image.decode()));
+      })));
+      const hydrated = await live.screenshot({ fullPage: true });
+      const prerendered = await staticPage.screenshot({ fullPage: true });
+      assert.ok(hydrated.equals(prerendered), `Hydration changed appearance: ${path} at ${width}`);
     }
     await staticContext.close();
   }

@@ -1,0 +1,4 @@
+services:
+  portfolio:
+    build: !reset null
+    image: ${PORTFOLIO_IMAGE:-ghcr.io/guerl/qvb-portfolio:stable}
